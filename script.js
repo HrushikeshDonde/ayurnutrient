@@ -1,3 +1,24 @@
+import { auth, db } from "./firebase.js";
+
+import {
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  signOut,
+  onAuthStateChanged,
+  deleteUser,
+} from "https://www.gstatic.com/firebasejs/12.0.0/firebase-auth.js";
+
+import {
+  doc,
+  getDoc,
+  setDoc,
+  serverTimestamp,
+} from "https://www.gstatic.com/firebasejs/12.0.0/firebase-firestore.js";
+
+console.log("Firebase connected successfully!");
+console.log("Authentication:", auth);
+console.log("Firestore:", db);
+
 const loginForm = document.getElementById("loginForm");
 const loginPage = document.getElementById("loginPage");
 const dashboardPage = document.getElementById("dashboardPage");
@@ -14,39 +35,276 @@ const pageTitles = {
 };
 
 // Demo login only. This does not authenticate or authorize users.
-loginForm.addEventListener("submit", function (event) {
-  event.preventDefault();
+// Firebase authentication: Login and Registration
 
-  const email = document.getElementById("email").value.trim();
-  const role = document.getElementById("userRole").value;
+// ==========================================
+// FIREBASE AUTHENTICATION: LOGIN & REGISTER
+// ==========================================
 
-  if (!email) {
-    loginMessage.textContent = "Please enter your email address.";
-    return;
+// 1. Authentication mode
+let authMode = "login";
+
+// 2. Get HTML elements
+const authSubmitButton = loginForm.querySelector('button[type="submit"]');
+
+const authModeToggle = document.getElementById("authModeToggle");
+const roleSelect = document.getElementById("userRole");
+
+// 3. Switch between Login and Registration
+
+authModeToggle.addEventListener("click", function () {
+  if (authMode === "login") {
+    // Switch to Registration mode
+    authMode = "register";
+
+    authSubmitButton.textContent = "Create Account";
+    authModeToggle.textContent = "Already have an account? Log in";
+
+    // Allow Patient and Dietitian selection
+    roleSelect.disabled = false;
+
+    loginMessage.textContent =
+      "Dietitian registration requires an authorized email invitation.";
+  } else {
+    // Switch back to Login mode
+    authMode = "login";
+
+    authSubmitButton.textContent = "Log in to your account";
+    authModeToggle.textContent = "Create a new account";
+
+    roleSelect.disabled = false;
+    loginMessage.textContent = "";
   }
+});
 
-  const firstName = email.split("@")[0].split(/[._-]/)[0];
-  const displayName = firstName.charAt(0).toUpperCase() + firstName.slice(1);
-
+// 4. Open the correct dashboard
+function openUserDashboard(role, displayName) {
   loginMessage.textContent = "";
+  loginPage.classList.add("hidden");
 
   if (role === "dietitian") {
-    loginPage.classList.add("hidden");
     dashboardPage.classList.add("hidden");
+
     document.getElementById("dietitianDashboard").classList.remove("hidden");
 
     document.getElementById("dietitianName").textContent = displayName;
+
     document.getElementById("dietitianWelcome").textContent = displayName;
+
     showDietitianSection("dtOverview");
     renderDietitianData();
   } else {
     document.getElementById("dietitianDashboard").classList.add("hidden");
-    loginPage.classList.add("hidden");
+
     dashboardPage.classList.remove("hidden");
 
     document.getElementById("patientName").textContent = displayName;
+
     document.getElementById("welcomeName").textContent = displayName;
+
     showSection("overview");
+  }
+}
+
+let authActionInProgress = false;
+
+// 5. Firebase Login and Registration
+
+// 5. Firebase Login and Registration
+loginForm.addEventListener("submit", async function (event) {
+  event.preventDefault();
+
+  authActionInProgress = true;
+
+  const email = document.getElementById("email").value.trim().toLowerCase();
+  const password = document.getElementById("password").value;
+  const selectedRole = roleSelect.value;
+
+  loginMessage.textContent = "Please wait...";
+
+  try {
+    // ==================================
+    // REGISTRATION
+    // ==================================
+
+    if (authMode === "register") {
+      if (!["patient", "dietitian"].includes(selectedRole)) {
+        throw new Error("Please select a valid account role.");
+      }
+
+      const credential = await createUserWithEmailAndPassword(
+        auth,
+        email,
+        password,
+      );
+
+      const firstName = email.split("@")[0].split(/[._-]/)[0];
+
+      const displayName =
+        firstName.charAt(0).toUpperCase() + firstName.slice(1);
+
+      try {
+        // Save the selected role in Firestore.
+        // Firestore Security Rules authorize Dietitian registration.
+        await setDoc(doc(db, "users", credential.user.uid), {
+          uid: credential.user.uid,
+          email: credential.user.email,
+          displayName: displayName,
+          role: selectedRole,
+          createdAt: serverTimestamp(),
+        });
+      } catch (profileError) {
+        // Remove the newly created Auth account if profile creation fails.
+        try {
+          await deleteUser(credential.user);
+        } catch (cleanupError) {
+          console.error("Account cleanup error:", cleanupError);
+          await signOut(auth).catch(() => {});
+          throw new Error(
+            "Profile creation failed, and the Auth account could not be deleted. Please contact the administrator.",
+          );
+        }
+
+        if (
+          selectedRole === "dietitian" &&
+          profileError.code === "permission-denied"
+        ) {
+          throw new Error(
+            "This email is not authorized for Dietitian registration. Please contact the administrator.",
+          );
+        }
+
+        throw profileError;
+      }
+
+      openUserDashboard(selectedRole, displayName);
+
+      alert(
+        selectedRole === "dietitian"
+          ? "Dietitian account created successfully!"
+          : "Patient account created successfully!",
+      );
+    }
+
+    // ==================================
+    // EXISTING USER LOGIN
+    // ==================================
+    else {
+      const credential = await signInWithEmailAndPassword(
+        auth,
+        email,
+        password,
+      );
+
+      const profileRef = doc(db, "users", credential.user.uid);
+      const profileSnapshot = await getDoc(profileRef);
+
+      if (!profileSnapshot.exists()) {
+        await signOut(auth);
+
+        throw new Error(
+          "User profile not found. Please contact the administrator.",
+        );
+      }
+
+      const profile = profileSnapshot.data();
+
+      // Verify selected role
+      if (profile.role !== selectedRole) {
+        await signOut(auth);
+
+        throw new Error(
+          "The selected role does not match your registered account.",
+        );
+      }
+
+      const displayName =
+        profile.displayName || credential.user.email.split("@")[0];
+
+      openUserDashboard(profile.role, displayName);
+    }
+  } catch (error) {
+    console.error("Authentication error:", error);
+
+    let message = error.message;
+
+    if (error.code === "auth/email-already-in-use") {
+      message = "This email is already registered. Please log in.";
+    } else if (error.code === "auth/weak-password") {
+      message = "Please use a password with at least 6 characters.";
+    } else if (error.code === "auth/invalid-credential") {
+      message = "Incorrect email or password.";
+    } else if (error.code === "auth/invalid-email") {
+      message = "Please enter a valid email address.";
+    } else if (error.code === "auth/too-many-requests") {
+      message = "Too many attempts. Please try again later.";
+    } else if (error.code === "auth/network-request-failed") {
+      message = "Network error. Please check your internet connection.";
+    } else if (
+      error.code === "permission-denied" ||
+      error.code === "firestore/permission-denied"
+    ) {
+      message =
+        "Firestore permission denied. Please check your database rules.";
+    }
+
+    loginMessage.textContent = message;
+  } finally {
+    authActionInProgress = false;
+  }
+});
+
+// ==========================================
+// AUTOMATIC LOGIN SESSION RESTORATION
+// ==========================================
+
+onAuthStateChanged(auth, async function (user) {
+  // Do not interfere with an ongoing login or registration
+  if (authActionInProgress) {
+    return;
+  }
+
+  // If no user is logged in, show Login page
+  if (!user) {
+    dashboardPage.classList.add("hidden");
+
+    document.getElementById("dietitianDashboard").classList.add("hidden");
+
+    loginPage.classList.remove("hidden");
+
+    return;
+  }
+
+  try {
+    // Get the user's Firestore profile
+    const profileRef = doc(db, "users", user.uid);
+
+    const profileSnapshot = await getDoc(profileRef);
+
+    if (!profileSnapshot.exists()) {
+      await signOut(auth);
+
+      loginMessage.textContent =
+        "User profile not found. Please contact the administrator.";
+
+      return;
+    }
+
+    const profile = profileSnapshot.data();
+
+    // Restore the correct dashboard
+    const displayName = profile.displayName || user.email.split("@")[0];
+
+    openUserDashboard(profile.role, displayName);
+
+    console.log("User session restored successfully.");
+  } catch (error) {
+    console.error("Session restoration error:", error);
+
+    loginMessage.textContent =
+      "Unable to restore your session. Please log in again.";
+
+    await signOut(auth);
   }
 });
 
@@ -73,12 +331,36 @@ document.querySelectorAll(".nav-link[data-section]").forEach(function (button) {
   });
 });
 
-document.getElementById("logoutButton").addEventListener("click", function () {
-  dashboardPage.classList.add("hidden");
-  loginPage.classList.remove("hidden");
-  loginForm.reset();
-  loginMessage.textContent = "";
-});
+// Firebase logout for both dashboards
+
+async function handleLogout() {
+  try {
+    await signOut(auth);
+
+    document.getElementById("dietitianDashboard").classList.add("hidden");
+    dashboardPage.classList.add("hidden");
+
+    loginPage.classList.remove("hidden");
+    loginForm.reset();
+
+    roleSelect.disabled = false;
+    authMode = "login";
+
+    authSubmitButton.textContent = "Log in to your account";
+    authModeToggle.textContent = "Create a new account";
+
+    loginMessage.textContent = "";
+  } catch (error) {
+    console.error("Logout error:", error);
+    alert("Unable to log out. Please try again.");
+  }
+}
+
+document.getElementById("logoutButton").addEventListener("click", handleLogout);
+
+document
+  .getElementById("dietitianLogoutButton")
+  .addEventListener("click", handleLogout);
 
 document
   .getElementById("recordFile")

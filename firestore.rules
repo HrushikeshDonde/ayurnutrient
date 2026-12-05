@@ -1,0 +1,58 @@
+
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Check whether a Dietitian email is authorized
+    function isAuthorizedDietitian(email) {
+      return exists(
+        /databases/$(database)/documents/dietitianInvites/$(email)
+      )
+      &&
+      get(
+        /databases/$(database)/documents/dietitianInvites/$(email)
+      ).data.email == email
+      &&
+      get(
+        /databases/$(database)/documents/dietitianInvites/$(email)
+      ).data.enabled == true;
+    }
+
+    // User profiles
+    match /users/{userId} {
+
+      allow read: if request.auth != null
+                  && request.auth.uid == userId;
+
+      allow create: if request.auth != null
+                    && request.auth.uid == userId
+                    && request.resource.data.email
+                       == request.auth.token.email
+                    && (
+                      request.resource.data.role == "patient"
+
+                      ||
+
+                      (
+                        request.resource.data.role == "dietitian"
+                        && isAuthorizedDietitian(
+                          request.auth.token.email
+                        )
+                      )
+                    );
+
+      allow update: if request.auth != null
+                    && request.auth.uid == userId
+                    && request.resource.data.role == resource.data.role
+                    && request.resource.data.email == resource.data.email;
+
+      allow delete: if false;
+    }
+
+    // Only administrators manage Dietitian invitations
+    match /dietitianInvites/{email} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -44,11 +44,15 @@
           <button type="submit" class="primary-btn">
             Log in to your account
           </button>
+          <button type="button" id="authModeToggle" class="print-button">
+            Create a new account
+          </button>
         </form>
 
         <p id="loginMessage" class="message"></p>
         <p class="small-note">
-          Prototype only: this login does not securely authenticate users.
+          New accounts are registered as Patient accounts. Dietitian access
+          requires authorization.
         </p>
       </section>
 
@@ -695,6 +699,6 @@
       </section>
     </main>
 
-    <script src="script.js"></script>
+    <script type="module" src="script.js"></script>
   </body>
 </html>
