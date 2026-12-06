@@ -85,6 +85,9 @@
         <button class="nav-link" data-section="records">
           ▣ Medical Records
         </button>
+        <button class="nav-link" data-section="findDietitian">
+          ♙ Find a Dietitian
+        </button>
         <button class="nav-link" data-section="recipes">♧ Recipes</button>
         <button class="nav-link" data-section="consultations">
           ♡ Consultations
@@ -322,6 +325,24 @@
           </div>
         </section>
 
+        <section id="findDietitian" class="page-section hidden">
+          <div class="panel">
+            <p class="eyebrow">PROFESSIONAL SUPPORT</p>
+            <h2>Find a Dietitian</h2>
+
+            <p class="muted">
+              Browse registered dietitians and send a connection request to the
+              professional you would like to consult.
+            </p>
+
+            <div id="dietitianDirectoryList">
+              <p class="muted">Loading available dietitians...</p>
+            </div>
+
+            <p id="dietitianDirectoryMessage" class="message"></p>
+          </div>
+        </section>
+
         <section id="recipes" class="page-section hidden">
           <div class="panel">
             <p class="eyebrow">FOOD INSPIRATION</p>
@@ -477,6 +498,12 @@
         >
           Patients
         </button>
+        <button
+          class="nav-link dietitian-nav"
+          data-dietitian-section="dtRequests"
+        >
+          Connection Requests
+        </button>
         <button class="nav-link dietitian-nav" data-dietitian-section="dtPlans">
           Diet Plans
         </button>
@@ -531,7 +558,7 @@
 
           <div class="stats">
             <article class="stat-card">
-              <p>Demo Patients</p>
+              <p>Patients</p>
               <h3 id="patientCount">3</h3>
             </article>
             <article class="stat-card">
@@ -540,7 +567,7 @@
             </article>
             <article class="stat-card">
               <p>Available Records</p>
-              <h3 id="recordCount">3</h3>
+              <h3 id="recordCount">0</h3>
             </article>
           </div>
 
@@ -568,14 +595,35 @@
         <section id="dtPatients" class="dietitian-section hidden">
           <div class="panel">
             <p class="eyebrow">PATIENT MANAGEMENT</p>
-            <h2>Patients</h2>
-            <label for="dtPatientSelect">Select a demo patient</label>
+            <h2>My Patients</h2>
+            <p class="muted">
+              Patients who have accepted your connection request.
+            </p>
+
+            <label for="dtPatientSelect">Select a patient</label>
             <select id="dtPatientSelect">
-              <option value="p1">Aarav Sharma</option>
-              <option value="p2">Ananya Patil</option>
-              <option value="p3">Rohan Deshmukh</option>
+              <option value="">Loading patients...</option>
             </select>
+
             <div id="dtPatientProfile" class="patient-profile"></div>
+            <p id="dtPatientsMessage" class="message"></p>
+          </div>
+        </section>
+
+        <section id="dtRequests" class="dietitian-section hidden">
+          <div class="panel">
+            <p class="eyebrow">PATIENT CONNECTIONS</p>
+            <h2>Connection Requests</h2>
+
+            <p class="muted">
+              Review requests from patients who want to connect with you.
+            </p>
+
+            <div id="dtConnectionRequests">
+              <p class="muted">Loading connection requests...</p>
+            </div>
+
+            <p id="dtRequestMessage" class="message"></p>
           </div>
         </section>
 
@@ -641,40 +689,22 @@
           <div class="panel">
             <p class="eyebrow">PATIENT HISTORY</p>
             <h2>Medical Records</h2>
+
             <p class="muted">
-              Sample record register for demonstrating the interface.
+              View and download medical records uploaded by your connected
+              patients.
             </p>
-            <div class="table-wrap">
-              <table class="dt-table">
-                <thead>
-                  <tr>
-                    <th>Patient</th>
-                    <th>Sample record</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td>Aarav Sharma</td>
-                    <td>Previous diet plan</td>
-                    <td>Demo entry</td>
-                  </tr>
-                  <tr>
-                    <td>Ananya Patil</td>
-                    <td>Diet history summary</td>
-                    <td>Demo entry</td>
-                  </tr>
-                  <tr>
-                    <td>Rohan Deshmukh</td>
-                    <td>Nutrition intake form</td>
-                    <td>Demo entry</td>
-                  </tr>
-                </tbody>
-              </table>
+
+            <label for="dtRecordsPatientSelect">Select a patient</label>
+            <select id="dtRecordsPatientSelect">
+              <option value="">Loading connected patients...</option>
+            </select>
+
+            <div id="dtMedicalRecordsList">
+              <p class="muted">Select a patient to view their records.</p>
             </div>
-            <p class="prototype-note">
-              These are fictional entries, not uploaded medical files.
-            </p>
+
+            <p id="dtRecordsMessage" class="message"></p>
           </div>
         </section>
 

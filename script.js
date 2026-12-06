@@ -20,6 +20,11 @@ import {
   getDoc,
   setDoc,
   serverTimestamp,
+  collection,
+  getDocs,
+  query,
+  where,
+  updateDoc,
 } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-firestore.js";
 
 console.log("Firebase connected successfully!");
@@ -35,6 +40,7 @@ const pageTitles = {
   overview: "Overview",
   diet: "My Diet Plan",
   records: "Medical Records",
+  findDietitian: "Find a Dietitian",
   recipes: "Recipes",
   consultations: "Consultations",
   analysis: "Analysis",
@@ -341,6 +347,357 @@ function showSection(sectionName) {
   // Load medical records when the patient opens this section
   if (sectionName === "records") {
     loadMedicalRecords();
+  }
+
+  if (sectionName === "findDietitian") {
+    loadDietitianDirectory();
+  }
+}
+
+async function loadDietitianDirectory() {
+  const container = document.getElementById("dietitianDirectoryList");
+  const message = document.getElementById("dietitianDirectoryMessage");
+  const user = auth.currentUser;
+
+  if (!container || !message) return;
+
+  if (!user) {
+    message.textContent = "Please log in to view dietitians.";
+    return;
+  }
+
+  container.textContent = "Loading dietitians...";
+  message.textContent = "";
+
+  try {
+    // First, fetch this Patient's existing connection requests.
+    const requestsQuery = query(
+      collection(db, "connectionRequests"),
+      where("patientId", "==", user.uid),
+    );
+
+    const requestsSnapshot = await getDocs(requestsQuery);
+
+    // Store each Dietitian's connection status.
+    const requestStatusMap = new Map();
+
+    requestsSnapshot.forEach((requestDoc) => {
+      const request = requestDoc.data();
+      requestStatusMap.set(request.dietitianId, request.status);
+    });
+
+    // Fetch all active Dietitians.
+    const directoryQuery = query(
+      collection(db, "dietitianDirectory"),
+      where("active", "==", true),
+    );
+
+    const snapshot = await getDocs(directoryQuery);
+
+    container.replaceChildren();
+
+    if (snapshot.empty) {
+      container.textContent = "No dietitians are currently available.";
+      return;
+    }
+
+    snapshot.forEach((documentSnapshot) => {
+      const dietitian = documentSnapshot.data();
+      const dietitianId = dietitian.uid || documentSnapshot.id;
+
+      const requestStatus = requestStatusMap.get(dietitianId) || "none";
+
+      const card = document.createElement("div");
+      card.className = "panel";
+
+      const name = document.createElement("h3");
+      name.textContent = dietitian.displayName || "Dietitian";
+
+      const specialization = document.createElement("p");
+      specialization.textContent =
+        "Specialization: " + (dietitian.specialization || "Not specified");
+
+      const connectButton = document.createElement("button");
+      connectButton.type = "button";
+
+      if (requestStatus === "accepted") {
+        connectButton.textContent = "Disconnect";
+
+        connectButton.addEventListener("click", async function () {
+          const confirmed = confirm(
+            "Are you sure you want to disconnect from this Dietitian?",
+          );
+
+          if (!confirmed) return;
+
+          try {
+            await updateDoc(
+              doc(db, "connectionRequests", `${user.uid}_${dietitianId}`),
+              { status: "disconnected" },
+            );
+
+            message.textContent = "You have disconnected from this Dietitian.";
+
+            await loadDietitianDirectory();
+          } catch (error) {
+            console.error("Disconnect error:", error);
+            message.textContent = "Unable to disconnect: " + error.message;
+          }
+        });
+      } else if (requestStatus === "pending") {
+        connectButton.textContent = "Request Pending";
+        connectButton.disabled = true;
+      } else if (
+        requestStatus === "disconnected" ||
+        requestStatus === "rejected"
+      ) {
+        connectButton.textContent = "Reconnect";
+
+        connectButton.addEventListener("click", async function () {
+          connectButton.disabled = true;
+          connectButton.textContent = "Sending...";
+
+          try {
+            await updateDoc(
+              doc(db, "connectionRequests", `${user.uid}_${dietitianId}`),
+              {
+                status: "pending",
+              },
+            );
+
+            message.textContent = "Your reconnection request has been sent.";
+
+            await loadDietitianDirectory();
+          } catch (error) {
+            console.error("Reconnect error:", error);
+
+            connectButton.disabled = false;
+            connectButton.textContent = "Reconnect";
+
+            message.textContent = "Unable to reconnect: " + error.message;
+          }
+        });
+      } else {
+        connectButton.textContent = "Connect";
+
+        connectButton.addEventListener("click", function () {
+          sendConnectionRequest(dietitianId, connectButton);
+        });
+      }
+
+      card.appendChild(name);
+      card.appendChild(specialization);
+      card.appendChild(connectButton);
+
+      container.appendChild(card);
+    });
+  } catch (error) {
+    console.error("Dietitian directory error:", error);
+    container.textContent = "Unable to load dietitians.";
+    message.textContent = error.message;
+  }
+}
+
+async function sendConnectionRequest(dietitianId, button) {
+  const user = auth.currentUser;
+
+  const message = document.getElementById("dietitianDirectoryMessage");
+
+  if (!user) {
+    message.textContent = "Please log in first.";
+    return;
+  }
+
+  button.disabled = true;
+  button.textContent = "Sending...";
+
+  try {
+    // Get the Patient's profile from Firestore.
+    const patientRef = doc(db, "users", user.uid);
+    const patientSnapshot = await getDoc(patientRef);
+
+    if (!patientSnapshot.exists()) {
+      throw new Error("Patient profile not found.");
+    }
+
+    const patientData = patientSnapshot.data();
+
+    const requestId = `${user.uid}_${dietitianId}`;
+    const requestRef = doc(db, "connectionRequests", requestId);
+
+    await setDoc(requestRef, {
+      patientId: user.uid,
+      patientName: patientData.displayName,
+      dietitianId: dietitianId,
+      status: "pending",
+      createdAt: serverTimestamp(),
+    });
+
+    button.textContent = "Request Sent";
+
+    message.textContent = "Your connection request has been sent successfully.";
+  } catch (error) {
+    console.error("Connection request error:", error);
+
+    button.textContent = "Connect";
+    button.disabled = false;
+
+    message.textContent = "Unable to send request: " + error.message;
+  }
+}
+
+async function loadDietitianConnectionRequests() {
+  const container = document.getElementById("dtConnectionRequests");
+  const message = document.getElementById("dtRequestMessage");
+  const user = auth.currentUser;
+
+  if (!container || !message) return;
+
+  if (!user) {
+    message.textContent = "Please log in first.";
+    return;
+  }
+
+  container.textContent = "Loading connection requests...";
+  message.textContent = "";
+
+  try {
+    const requestsQuery = query(
+      collection(db, "connectionRequests"),
+      where("dietitianId", "==", user.uid),
+    );
+
+    const snapshot = await getDocs(requestsQuery);
+
+    container.replaceChildren();
+
+    if (snapshot.empty) {
+      container.textContent = "You have no connection requests yet.";
+      return;
+    }
+
+    snapshot.forEach(async (documentSnapshot) => {
+      const request = documentSnapshot.data();
+
+      const card = document.createElement("div");
+      card.className = "panel";
+
+      const patient = document.createElement("p");
+      patient.textContent =
+        "Patient Name: " + (request.patientName || "Name unavailable");
+
+      const status = document.createElement("p");
+      status.textContent = "Status: " + request.status;
+
+      card.appendChild(patient);
+      card.appendChild(status);
+
+      if (request.status === "pending") {
+        const acceptButton = document.createElement("button");
+        acceptButton.textContent = "Accept";
+
+        acceptButton.addEventListener("click", function () {
+          updateConnectionRequest(documentSnapshot.id, "accepted");
+        });
+
+        const rejectButton = document.createElement("button");
+        rejectButton.textContent = "Reject";
+
+        rejectButton.addEventListener("click", function () {
+          updateConnectionRequest(documentSnapshot.id, "rejected");
+        });
+
+        card.append(acceptButton, rejectButton);
+      }
+
+      container.appendChild(card);
+    });
+  } catch (error) {
+    console.error("Connection requests error:", error);
+    container.textContent = "Unable to load connection requests.";
+    message.textContent = error.message;
+  }
+}
+
+async function loadConnectedPatients() {
+  const select = document.getElementById("dtPatientSelect");
+  const recordsSelect = document.getElementById("dtRecordsPatientSelect");
+  const profile = document.getElementById("dtPatientProfile");
+  const message = document.getElementById("dtPatientsMessage");
+  const user = auth.currentUser;
+
+  if (!select || !recordsSelect || !profile || !message) return;
+
+  if (!user) {
+    message.textContent = "Please log in first.";
+    return;
+  }
+
+  select.replaceChildren();
+  recordsSelect.replaceChildren();
+  profile.replaceChildren();
+  message.textContent = "Loading connected patients...";
+
+  try {
+    const patientsQuery = query(
+      collection(db, "connectionRequests"),
+      where("dietitianId", "==", user.uid),
+      where("status", "==", "accepted"),
+    );
+
+    const snapshot = await getDocs(patientsQuery);
+
+    select.replaceChildren();
+    recordsSelect.replaceChildren();
+
+    if (snapshot.empty) {
+      select.add(new Option("No connected patients", ""));
+      recordsSelect.add(new Option("No connected patients", ""));
+      message.textContent = "You have no accepted patient connections yet.";
+      return;
+    }
+
+    recordsSelect.add(new Option("Select a patient", ""));
+
+    snapshot.forEach((documentSnapshot) => {
+      const request = documentSnapshot.data();
+      const patientName = request.patientName || "Name unavailable";
+
+      select.add(new Option(patientName, request.patientId));
+
+      recordsSelect.add(new Option(patientName, request.patientId));
+    });
+
+    message.textContent = snapshot.size + " connected patient(s) found.";
+
+    renderPatientProfile();
+  } catch (error) {
+    console.error("Connected patients error:", error);
+
+    select.replaceChildren();
+    recordsSelect.replaceChildren();
+
+    select.add(new Option("Unable to load patients", ""));
+    recordsSelect.add(new Option("Unable to load patients", ""));
+
+    message.textContent = "Unable to load connected patients: " + error.message;
+  }
+}
+
+async function updateConnectionRequest(requestId, newStatus) {
+  const message = document.getElementById("dtRequestMessage");
+
+  try {
+    await updateDoc(doc(db, "connectionRequests", requestId), {
+      status: newStatus,
+    });
+
+    message.textContent = "Connection request " + newStatus + " successfully.";
+
+    await loadDietitianConnectionRequests();
+  } catch (error) {
+    console.error("Request update error:", error);
+    message.textContent = "Unable to update request: " + error.message;
   }
 }
 
@@ -1088,6 +1445,7 @@ function showDietitianSection(sectionId) {
   const titles = {
     dtOverview: "Overview",
     dtPatients: "Patients",
+    dtRequests: "Connection Requests",
     dtPlans: "Diet Plans",
     dtConsultations: "Consultations",
     dtRecords: "Medical Records",
@@ -1098,6 +1456,14 @@ function showDietitianSection(sectionId) {
     titles[sectionId] || "Dietitian Dashboard";
 
   renderDietitianData();
+
+  if (sectionId === "dtRequests") {
+    loadDietitianConnectionRequests();
+  }
+
+  if (sectionId === "dtPatients" || sectionId === "dtRecords") {
+    loadConnectedPatients();
+  }
 }
 
 document.querySelectorAll(".dietitian-nav").forEach(function (button) {
@@ -1114,35 +1480,39 @@ document.querySelectorAll("[data-open-dt]").forEach(function (button) {
 
 function renderPatientProfile() {
   const select = document.getElementById("dtPatientSelect");
-  const patient = demoPatients[select.value];
   const profile = document.getElementById("dtPatientProfile");
+
+  if (!select || !profile) return;
+
+  const patientId = select.value;
 
   profile.replaceChildren();
 
+  if (!patientId) {
+    return;
+  }
+
+  const selectedOption = select.options[select.selectedIndex];
+
   const heading = document.createElement("h3");
-  heading.textContent = patient.name;
+  heading.textContent = selectedOption.textContent;
 
   const details = document.createElement("p");
-  details.textContent =
-    "Age: " +
-    patient.age +
-    " | Preference: " +
-    patient.preference +
-    " | Goal: " +
-    patient.goal;
+  details.textContent = "Patient ID: " + patientId;
 
-  const bodyType = document.createElement("p");
-  bodyType.textContent = "Ayurvedic body type: " + patient.bodyType;
+  const status = document.createElement("p");
+  status.textContent = "Connection Status: Accepted";
 
-  const history = document.createElement("p");
-  history.textContent = "Available history: " + patient.history;
-
-  profile.append(heading, details, bodyType, history);
+  profile.append(heading, details, status);
 }
 
 document
   .getElementById("dtPatientSelect")
   .addEventListener("change", renderPatientProfile);
+
+document
+  .getElementById("dtRecordsPatientSelect")
+  .addEventListener("change", loadDietitianMedicalRecords);
 
 function renderHistory(containerId, items, emptyMessage) {
   const container = document.getElementById(containerId);
@@ -1239,14 +1609,37 @@ function renderDietitianData() {
     "No consultations saved yet.",
   );
 
-  document.getElementById("patientCount").textContent =
-    Object.keys(demoPatients).length;
+  document.getElementById("patientCount").textContent = "Loading...";
 
   document.getElementById("consultationCount").textContent =
     consultations.length;
 
   document.getElementById("recordCount").textContent =
     Object.keys(demoPatients).length;
+
+  loadConnectedPatientsCount();
+}
+
+async function loadConnectedPatientsCount() {
+  const user = auth.currentUser;
+  const patientCount = document.getElementById("patientCount");
+
+  if (!user || !patientCount) return;
+
+  try {
+    const patientsQuery = query(
+      collection(db, "connectionRequests"),
+      where("dietitianId", "==", user.uid),
+      where("status", "==", "accepted"),
+    );
+
+    const snapshot = await getDocs(patientsQuery);
+
+    patientCount.textContent = snapshot.size;
+  } catch (error) {
+    console.error("Patient count error:", error);
+    patientCount.textContent = "—";
+  }
 }
 
 document
@@ -1438,5 +1831,93 @@ async function downloadMedicalRecord(filePath, fileName) {
   } catch (error) {
     console.error("Medical record download error:", error);
     alert(error.message || "Unable to download medical record.");
+  }
+}
+
+async function loadDietitianMedicalRecords() {
+  const user = auth.currentUser;
+  const patientSelect = document.getElementById("dtRecordsPatientSelect");
+  const recordsList = document.getElementById("dtMedicalRecordsList");
+  const message = document.getElementById("dtRecordsMessage");
+
+  if (!user) {
+    message.textContent = "Please log in first.";
+    return;
+  }
+
+  const patientId = patientSelect.value;
+
+  recordsList.replaceChildren();
+
+  if (!patientId) {
+    recordsList.textContent = "Select a patient to view their records.";
+    message.textContent = "";
+    return;
+  }
+
+  message.textContent = "Loading medical records...";
+  recordsList.textContent = "Please wait...";
+
+  try {
+    const idToken = await user.getIdToken();
+
+    const response = await fetch(MEDICAL_RECORDS_FUNCTION_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${idToken}`,
+        apikey: SUPABASE_ANON_KEY,
+      },
+      body: JSON.stringify({
+        action: "list",
+        patientId: patientId,
+      }),
+    });
+
+    const result = await response.json();
+
+    if (!response.ok || !result.success) {
+      throw new Error(result.error || "Unable to load medical records.");
+    }
+
+    recordsList.replaceChildren();
+
+    if (!result.records || result.records.length === 0) {
+      recordsList.textContent =
+        "No medical records uploaded by this patient yet.";
+      message.textContent = "No records found.";
+      return;
+    }
+
+    result.records.forEach((record) => {
+      const card = document.createElement("div");
+      card.className = "record-card";
+
+      const fileName = document.createElement("h3");
+      fileName.textContent = record.fileName || "Medical record";
+
+      const uploadDate = document.createElement("p");
+      uploadDate.textContent =
+        "Uploaded: " + (record.createdAt || "Date unavailable");
+
+      const downloadButton = document.createElement("button");
+      downloadButton.type = "button";
+      downloadButton.textContent = "Download";
+      downloadButton.addEventListener("click", () => {
+        downloadMedicalRecord(record.path, record.fileName);
+      });
+
+      card.append(fileName, uploadDate, downloadButton);
+      recordsList.appendChild(card);
+    });
+
+    message.textContent = result.records.length + " medical record(s) found.";
+  } catch (error) {
+    console.error("Dietitian medical records error:", error);
+
+    recordsList.replaceChildren();
+    recordsList.textContent = "Unable to display medical records.";
+
+    message.textContent = "Unable to load medical records: " + error.message;
   }
 }
