@@ -1,5 +1,12 @@
 import { auth, db } from "./firebase.js";
 
+// Supabase Medical Records Edge Function
+const MEDICAL_RECORDS_FUNCTION_URL =
+  "https://ezklvymjnkgrolqffzzy.supabase.co/functions/v1/medical-records";
+
+const SUPABASE_ANON_KEY =
+  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV6a2x2eW1qbmtncm9scWZmenp5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY0NTkwODIsImV4cCI6MjExMjAzNTA4Mn0.bddaXWjxjP_ut68Upq6pN3yU_jiXNrpvy6R5X-IwQgk";
+
 import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
@@ -196,6 +203,13 @@ loginForm.addEventListener("submit", async function (event) {
         password,
       );
 
+      // Refresh Firebase ID token to receive updated custom claims
+      const tokenResult = await credential.user.getIdTokenResult(true);
+
+      console.log("Firebase custom claims:", {
+        role: tokenResult.claims.role,
+      });
+
       const profileRef = doc(db, "users", credential.user.uid);
       const profileSnapshot = await getDoc(profileRef);
 
@@ -323,6 +337,11 @@ function showSection(sectionName) {
 
   document.getElementById("pageTitle").textContent =
     pageTitles[sectionName] || "Overview";
+
+  // Load medical records when the patient opens this section
+  if (sectionName === "records") {
+    loadMedicalRecords();
+  }
 }
 
 document.querySelectorAll(".nav-link[data-section]").forEach(function (button) {
@@ -364,16 +383,67 @@ document
 
 document
   .getElementById("recordFile")
-  .addEventListener("change", function (event) {
+  .addEventListener("change", async function (event) {
     const file = event.target.files[0];
     const message = document.getElementById("fileMessage");
 
-    if (file) {
-      message.textContent =
-        file.name +
-        " selected. Demo only: this file has not been uploaded or saved.";
-    } else {
+    if (!file) {
       message.textContent = "";
+      return;
+    }
+
+    const allowedTypes = ["application/pdf", "image/jpeg", "image/png"];
+
+    const maxFileSize = 10 * 1024 * 1024;
+
+    if (!allowedTypes.includes(file.type)) {
+      message.textContent = "Only PDF, JPG and PNG files are allowed.";
+      event.target.value = "";
+      return;
+    }
+
+    if (file.size === 0 || file.size > maxFileSize) {
+      message.textContent = "File must be between 1 byte and 10 MB.";
+      event.target.value = "";
+      return;
+    }
+
+    const user = auth.currentUser;
+
+    if (!user) {
+      message.textContent = "Please log in before uploading a file.";
+      return;
+    }
+
+    try {
+      message.textContent = "Uploading your medical record...";
+
+      const idToken = await user.getIdToken();
+
+      const formData = new FormData();
+      formData.append("file", file);
+
+      const response = await fetch(MEDICAL_RECORDS_FUNCTION_URL, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          apikey: SUPABASE_ANON_KEY,
+        },
+        body: formData,
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.error || "Upload failed.");
+      }
+
+      message.textContent = "Upload successful! File: " + result.fileName;
+
+      console.log("Medical record uploaded:", result);
+    } catch (error) {
+      console.error("Medical record upload error:", error);
+      message.textContent = error.message || "Unable to upload medical record.";
     }
   });
 
@@ -1236,3 +1306,137 @@ document
   });
 
 renderDietitianData();
+
+// Load medical records for the logged-in patient
+async function loadMedicalRecords() {
+  const recordsContainer = document.getElementById("medicalRecordsList");
+
+  const message = document.getElementById("recordsMessage");
+
+  const user = auth.currentUser;
+
+  if (!recordsContainer || !message) return;
+
+  if (!user) {
+    recordsContainer.innerHTML =
+      '<p class="muted">Please log in to view your records.</p>';
+    return;
+  }
+
+  try {
+    recordsContainer.innerHTML =
+      '<p class="muted">Loading medical records...</p>';
+
+    message.textContent = "";
+
+    const idToken = await user.getIdToken();
+
+    const response = await fetch(MEDICAL_RECORDS_FUNCTION_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${idToken}`,
+        apikey: SUPABASE_ANON_KEY,
+      },
+      body: JSON.stringify({
+        action: "list",
+      }),
+    });
+
+    const result = await response.json();
+
+    if (!response.ok || !result.success) {
+      throw new Error(result.error || "Unable to load medical records.");
+    }
+
+    if (!result.records || result.records.length === 0) {
+      recordsContainer.innerHTML =
+        '<p class="muted">No medical records uploaded yet.</p>';
+      return;
+    }
+
+    recordsContainer.innerHTML = "";
+
+    result.records.forEach((record) => {
+      const recordCard = document.createElement("div");
+      recordCard.className = "record-item";
+
+      const recordName = document.createElement("strong");
+      recordName.textContent = record.fileName;
+
+      const recordDate = document.createElement("p");
+      recordDate.className = "muted";
+      recordDate.textContent = record.createdAt
+        ? new Date(record.createdAt).toLocaleDateString()
+        : "Date unavailable";
+
+      const downloadButton = document.createElement("button");
+      downloadButton.type = "button";
+      downloadButton.textContent = "Download";
+      downloadButton.addEventListener("click", () => {
+        downloadMedicalRecord(record.path, record.fileName);
+      });
+
+      recordCard.appendChild(recordName);
+      recordCard.appendChild(recordDate);
+      recordCard.appendChild(downloadButton);
+
+      recordsContainer.appendChild(recordCard);
+    });
+  } catch (error) {
+    console.error("Load medical records error:", error);
+
+    recordsContainer.innerHTML =
+      '<p class="muted">Unable to load medical records.</p>';
+
+    message.textContent = error.message || "Something went wrong.";
+  }
+}
+
+// Download a patient's medical record
+async function downloadMedicalRecord(filePath, fileName) {
+  const user = auth.currentUser;
+
+  if (!user) {
+    alert("Please log in before downloading a record.");
+    return;
+  }
+
+  try {
+    const idToken = await user.getIdToken();
+
+    const response = await fetch(MEDICAL_RECORDS_FUNCTION_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${idToken}`,
+        apikey: SUPABASE_ANON_KEY,
+      },
+      body: JSON.stringify({
+        action: "download",
+        path: filePath,
+      }),
+    });
+
+    if (!response.ok) {
+      const result = await response.json();
+      throw new Error(result.error || "Download failed.");
+    }
+
+    const blob = await response.blob();
+    const downloadUrl = URL.createObjectURL(blob);
+
+    const link = document.createElement("a");
+    link.href = downloadUrl;
+    link.download = fileName;
+
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+
+    URL.revokeObjectURL(downloadUrl);
+  } catch (error) {
+    console.error("Medical record download error:", error);
+    alert(error.message || "Unable to download medical record.");
+  }
+}

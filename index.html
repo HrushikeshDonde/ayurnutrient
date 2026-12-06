@@ -309,11 +309,16 @@
           <div class="panel">
             <p class="eyebrow">PATIENT HISTORY</p>
             <h2>Medical Records</h2>
+
             <p class="muted">
-              Your previous medical records and diet plans will be listed here
-              when secure storage is implemented.
+              View and download your previously uploaded medical records.
             </p>
-            <div class="placeholder">No records stored in this prototype.</div>
+
+            <div id="medicalRecordsList">
+              <p class="muted">Loading medical records...</p>
+            </div>
+
+            <p id="recordsMessage" class="message"></p>
           </div>
         </section>
 
